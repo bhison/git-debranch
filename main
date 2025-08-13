@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+
+const { execSync } = require('child_process');
+const readline = require('readline');
+
+// Get all local branches except current
+function getBranches() {
+    const output = execSync('git branch', { encoding: 'utf8' });
+    return output.split('\n')
+        .map(line => {
+            const isCurrent = line.startsWith('*');
+            const name = line.replace(/^[* ] /, '').trim();
+            return name ? { name, selected: false, isCurrent } : null;
+        })
+        .filter(Boolean);
+}
+
+function clearScreen() {
+    process.stdout.write('\x1Bc');
+}
+
+function render(branches, cursor) {
+    clearScreen();
+    console.log('Select branches to delete (space to select, enter to confirm):\n');
+    branches.forEach((branch, idx) => {
+        const pointer = idx === cursor ? '>' : ' ';
+        const mark = branch.selected ? '[x]' : '[ ]';
+        const current = branch.isCurrent ? ' (current)' : '';
+        console.log(`${pointer} ${mark} ${branch.name}${current}`);
+    });
+}
+
+function askConfirmation(selectedBranches) {
+    return new Promise((resolve) => {
+        const rl = readline.createInterface({
+            input: process.stdin,
+            output: process.stdout
+        });
+        rl.question(
+            `\nAre you sure you want to delete the following branches?\n  ${selectedBranches.join('\n  ')}\nType 'yes' to confirm: `,
+            (answer) => {
+                rl.close();
+                resolve(answer.trim().toLowerCase() === 'yes');
+            }
+        );
+    });
+}
+
+async function main() {
+    let branches = getBranches();
+    if (branches.length === 0) {
+        console.log('No branches found.');
+        process.exit(0);
+    }
+    let cursor = 0;
+
+    // Don't allow deleting current branch
+    branches = branches.map(b => b.isCurrent ? { ...b, disabled: true } : b);
+
+    readline.emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+
+    function onKeypress(str, key) {
+        if (key.name === 'up') {
+            cursor = (cursor - 1 + branches.length) % branches.length;
+            render(branches, cursor);
+        } else if (key.name === 'down') {
+            cursor = (cursor + 1) % branches.length;
+            render(branches, cursor);
+        } else if (key.name === 'space') {
+            if (!branches[cursor].disabled) {
+                branches[cursor].selected = !branches[cursor].selected;
+            }
+            render(branches, cursor);
+        } else if (key.name === 'return') {
+            process.stdin.setRawMode(false);
+            process.stdin.removeListener('keypress', onKeypress);
+            const toDelete = branches.filter(b => b.selected).map(b => b.name);
+            if (toDelete.length === 0) {
+                console.log('\nNo branches selected. Exiting.');
+                process.exit(0);
+            }
+            askConfirmation(toDelete).then(confirmed => {
+                if (confirmed) {
+                    let failed = [];
+                    toDelete.forEach(branch => {
+                        try {
+                            execSync(`git branch -D "${branch}"`, { stdio: 'inherit' });
+                        } catch (e) {
+                            failed.push(branch);
+                        }
+                    });
+                    if (failed.length) {
+                        console.log('\nFailed to delete:', failed.join(', '));
+                    } else {
+                        console.log('\nSelected branches deleted.');
+                    }
+                } else {
+                    console.log('\nAborted.');
+                }
+                process.exit(0);
+            });
+        } else if (key.name === 'c' && key.ctrl) {
+            process.exit(0);
+        }
+    }
+
+    render(branches, cursor);
+    process.stdin.on('keypress', onKeypress);
+}
+
+main();

@@ -3,16 +3,35 @@
 const { execSync } = require('child_process');
 const readline = require('readline');
 
+// Constants
+const BRANCH_PREFIX_REGEX = /^[* ] /;
+const CONFIRMATION_TEXT = 'yes';
+
+// Check if we're in a Git repository
+function checkGitRepo() {
+    try {
+        execSync('git rev-parse --git-dir', { stdio: 'ignore' });
+    } catch {
+        console.error('Error: Not in a Git repository');
+        process.exit(1);
+    }
+}
+
 // Get all local branches except current
 function getBranches() {
-    const output = execSync('git branch', { encoding: 'utf8' });
-    return output.split('\n')
-        .map(line => {
-            const isCurrent = line.startsWith('*');
-            const name = line.replace(/^[* ] /, '').trim();
-            return name ? { name, selected: false, isCurrent } : null;
-        })
-        .filter(Boolean);
+    try {
+        const output = execSync('git branch', { encoding: 'utf8' });
+        return output.split('\n')
+            .map(line => {
+                const isCurrent = line.startsWith('*');
+                const name = line.replace(BRANCH_PREFIX_REGEX, '').trim();
+                return name ? { name, selected: false, isCurrent } : null;
+            })
+            .filter(branch => branch !== null);
+    } catch (error) {
+        console.error('Failed to get branches:', error.message);
+        process.exit(1);
+    }
 }
 
 function clearScreen() {
@@ -26,7 +45,8 @@ function render(branches, cursor) {
         const pointer = idx === cursor ? '>' : ' ';
         const mark = branch.selected ? '[x]' : '[ ]';
         const current = branch.isCurrent ? ' (current)' : '';
-        console.log(`${pointer} ${mark} ${branch.name}${current}`);
+        const disabled = branch.disabled ? ' (disabled)' : '';
+        console.log(`${pointer} ${mark} ${branch.name}${current}${disabled}`);
     });
 }
 
@@ -37,16 +57,44 @@ function askConfirmation(selectedBranches) {
             output: process.stdout
         });
         rl.question(
-            `\nAre you sure you want to delete the following branches?\n  ${selectedBranches.join('\n  ')}\nType 'yes' to confirm: `,
+            `\nAre you sure you want to delete the following branches?\n  ${selectedBranches.join('\n  ')}\nType '${CONFIRMATION_TEXT}' to confirm: `,
             (answer) => {
                 rl.close();
-                resolve(answer.trim().toLowerCase() === 'yes');
+                resolve(answer.trim().toLowerCase() === CONFIRMATION_TEXT);
             }
         );
     });
 }
 
+function deleteBranches(branchesToDelete) {
+    const failed = [];
+    branchesToDelete.forEach(branch => {
+        try {
+            execSync(`git branch -D "${branch}"`, { stdio: 'inherit' });
+        } catch (e) {
+            failed.push(branch);
+        }
+    });
+    
+    if (failed.length > 0) {
+        console.log('\nFailed to delete:', failed.join(', '));
+        return false;
+    } else {
+        console.log('\nSelected branches deleted successfully.');
+        return true;
+    }
+}
+
+function cleanup() {
+    if (process.stdin.isTTY) {
+        process.stdin.setRawMode(false);
+    }
+}
+
 async function main() {
+    // Check if we're in a Git repository
+    checkGitRepo();
+    
     let branches = getBranches();
     if (branches.length === 0) {
         console.log('No branches found.');
@@ -56,6 +104,13 @@ async function main() {
 
     // Don't allow deleting current branch
     branches = branches.map(b => b.isCurrent ? { ...b, disabled: true } : b);
+
+    // Setup cleanup on exit
+    process.on('exit', cleanup);
+    process.on('SIGINT', () => {
+        cleanup();
+        process.exit(0);
+    });
 
     readline.emitKeypressEvents(process.stdin);
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
@@ -73,7 +128,7 @@ async function main() {
             }
             render(branches, cursor);
         } else if (key.name === 'return') {
-            process.stdin.setRawMode(false);
+            cleanup();
             process.stdin.removeListener('keypress', onKeypress);
             const toDelete = branches.filter(b => b.selected).map(b => b.name);
             if (toDelete.length === 0) {
@@ -82,25 +137,14 @@ async function main() {
             }
             askConfirmation(toDelete).then(confirmed => {
                 if (confirmed) {
-                    let failed = [];
-                    toDelete.forEach(branch => {
-                        try {
-                            execSync(`git branch -D "${branch}"`, { stdio: 'inherit' });
-                        } catch (e) {
-                            failed.push(branch);
-                        }
-                    });
-                    if (failed.length) {
-                        console.log('\nFailed to delete:', failed.join(', '));
-                    } else {
-                        console.log('\nSelected branches deleted.');
-                    }
+                    deleteBranches(toDelete);
                 } else {
-                    console.log('\nAborted.');
+                    console.log('\nOperation aborted.');
                 }
                 process.exit(0);
             });
         } else if (key.name === 'c' && key.ctrl) {
+            cleanup();
             process.exit(0);
         }
     }
@@ -109,4 +153,29 @@ async function main() {
     process.stdin.on('keypress', onKeypress);
 }
 
-main();
+// Handle command line arguments
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(`
+git-debranch - Interactive Git branch deletion tool
+
+Usage: git-debranch [options]
+
+Options:
+  -h, --help    Show this help message
+
+Interactive Controls:
+  ↑/↓ arrows    Navigate through branches
+  Space         Select/deselect branch
+  Enter         Confirm deletion
+  Ctrl+C        Exit without changes
+
+The current branch cannot be deleted and will be marked as disabled.
+    `);
+    process.exit(0);
+}
+
+main().catch(error => {
+    console.error('Unexpected error:', error.message);
+    cleanup();
+    process.exit(1);
+});

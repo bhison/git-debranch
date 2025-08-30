@@ -1,0 +1,35 @@
+{
+  "name": "git-debranch",
+  "version": "1.0.0",
+  "description": "Interactive command line tool for deleting multiple Git branches",
+  "main": "main",
+  "bin": {
+    "debranch": "./main",
+    "git-debranch": "./main"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "git",
+    "branch",
+    "delete",
+    "cli",
+    "interactive",
+    "command-line"
+  ],
+  "author": "Tim Bhison",
+  "license": "MIT",
+  "engines": {
+    "node": ">=12.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bhison/git-debranch.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bhison/git-debranch/issues"
+  },
+  "homepage": "https://github.com/bhison/git-debranch#readme",
+  "packageManager": "yarn@4.9.2+sha512.1fc009bc09d13cfd0e19efa44cbfc2b9cf6ca61482725eb35bbc5e257e093ebf4130db6dfe15d604ff4b79efd8e1e8e99b25fa7d0a6197c9f9826358d4d65c3c"
+}
